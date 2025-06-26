@@ -345,7 +345,7 @@ if st.session_state.solutions:
                 use_container_width=True
             ):
                 with stylable_container(
-                    key="solution_popup",
+                    key="hints_popup",
                     css_styles="""
                         button {
                             border: none;
