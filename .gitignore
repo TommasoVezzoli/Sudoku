@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.idea/
+.venv/
+src/Tmp/*
+!src/Tmp/.gitkeep
+src/Solutions/*
+!src/Solutions/.gitkeep

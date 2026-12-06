@@ -469,13 +469,12 @@ bool applyNakedPair(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char 
         for (int boxCol = 0; boxCol < 3; boxCol++) {
             int cells[9][2], count = 0;
 
-            // Collect cells with exactly two candidates in the current box
+            // Collect the empty cells of the current box
             for (int r = 0; r < 3; r++) {
                 for (int c = 0; c < 3; c++) {
                     int globalRow = boxRow * 3 + r;
                     int globalCol = boxCol * 3 + c;
-                    if (sudoku->table[globalRow][globalCol] == 0 &&
-                        bitCount(candidates[globalRow][globalCol]) == 2) {
+                    if (sudoku->table[globalRow][globalCol] == 0) {
                         cells[count][0] = globalRow;
                         cells[count][1] = globalCol;
                         count++;
@@ -488,8 +487,8 @@ bool applyNakedPair(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char 
                     if (isNakedPair(candidates[cells[i][0]][cells[i][1]],
                                     candidates[cells[j][0]][cells[j][1]])) {
                         unsigned short pairMask = candidates[cells[i][0]][cells[i][1]];
-                        
 
+                        // Remove the pair's digits from every other empty cell of the box
                         for (int k = 0; k < count; k++) {
                             if (k != i && k != j) {
                                 int r = cells[k][0], c = cells[k][1];
@@ -504,7 +503,7 @@ bool applyNakedPair(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char 
                                         formatCandidates(candidatesStr, candidates[r][c] & pairMask);
                                         fprintf(logFile, "Naked pair at cells (%d, %d) and (%d, %d): removing candidates %s from cell (%d, %d)\n", cells[i][0]+1, cells[i][1]+1, cells[j][0]+1, cells[j][1]+1, candidatesStr, r+1, c+1);
                                         fclose(logFile); // Close the file before returning
-                                    }                                  
+                                    }
                                     candidates[r][c] &= ~pairMask;
                                     progress = true;
                                 }
@@ -874,9 +873,11 @@ bool applyPointingPair(Sudoku *sudoku, SolverStats *stats, bool solving_mode, ch
                                     }
                                 }
                                 if (progress) {
-                                    FILE *logFile = fopen(log_file, "a");
-                                    fprintf(logFile,"\n");
-                                    fclose(logFile);
+                                    if (solving_mode) {
+                                        FILE *logFile = fopen(log_file, "a");
+                                        fprintf(logFile,"\n");
+                                        fclose(logFile);
+                                    }
                                     stats->pointing_pair++;
                                     return progress;
                                 }
@@ -1175,7 +1176,6 @@ bool isHiddenTriple(unsigned short mask1, unsigned short mask2, unsigned short m
  * - Nothing. Modifies `cellMask` in place.
  */
 void removeOtherCandidatesForTriple(unsigned short *cellMask, unsigned short tripleMask) {
-    unsigned short originalMask = *cellMask;
     *cellMask &= tripleMask; // Keep only the candidates in the triple mask
 }
 
@@ -1535,11 +1535,12 @@ bool applyPointingTriples(Sudoku *sudoku, SolverStats *stats, bool solving_mode,
  * Parameters:
  * - sudoku: Pointer to the Sudoku puzzle structure.
  * - stats: Pointer to the SolverStats structure for tracking the use of techniques.
+ * - solving_mode: boolean flag indicating whether to record the moves made in a log file.
  *
  * Returns:
  * - true if progress is made on the puzzle, false otherwise.
  */
-bool applyXWing(Sudoku *sudoku, SolverStats *stats) {
+bool applyXWing(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char *log_file) {
     bool progress = false;
 
     // Row-based X-Wing
@@ -1582,10 +1583,24 @@ bool applyXWing(Sudoku *sudoku, SolverStats *stats) {
                         if (maskHasDigit(candidates[r][c], d)) {
                             candidates[r][c] &= ~digitMask(d);
                             progress = true;
+                            if (solving_mode) {
+                                FILE *logFile = fopen(log_file, "a");
+                                if (logFile == NULL) {
+                                    printf("Error opening log file.\n");
+                                    return false;
+                                }
+                                fprintf(logFile, "X-Wing on %d in rows %d and %d: removed candidate %d from cell (%d, %d)\n", d, r1+1, r2+1, d, r+1, c+1);
+                                fclose(logFile);
+                            }
                         }
                     }
                 }
                 if (progress) {
+                    if (solving_mode) {
+                        FILE *logFile = fopen(log_file, "a");
+                        fprintf(logFile, "\n");
+                        fclose(logFile);
+                    }
                     stats->x_wing++;
                     return progress;
                 }
@@ -1633,10 +1648,24 @@ bool applyXWing(Sudoku *sudoku, SolverStats *stats) {
                         if (maskHasDigit(candidates[r][c], d)) {
                             candidates[r][c] &= ~digitMask(d);
                             progress = true;
+                            if (solving_mode) {
+                                FILE *logFile = fopen(log_file, "a");
+                                if (logFile == NULL) {
+                                    printf("Error opening log file.\n");
+                                    return false;
+                                }
+                                fprintf(logFile, "X-Wing on %d in columns %d and %d: removed candidate %d from cell (%d, %d)\n", d, c1+1, c2+1, d, r+1, c+1);
+                                fclose(logFile);
+                            }
                         }
                     }
                 }
                 if (progress) {
+                    if (solving_mode) {
+                        FILE *logFile = fopen(log_file, "a");
+                        fprintf(logFile, "\n");
+                        fclose(logFile);
+                    }
                     stats->x_wing++;
                     return progress;
                 }
@@ -1716,14 +1745,15 @@ bool validateSudoku(Sudoku *sudoku) {
 bool solve_human(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char *output_path) {
 
     // Clear the log file at the beginning of the function
-    char log_file[256];
-    sprintf(log_file, "%s" PATH_SEPARATOR "solver-actions.log", output_path);
-    FILE *logFile = fopen(log_file, "w");
-    if (logFile == NULL) {
-        // printf("Error opening log file for clearing.\n");
-        return false; // Exit if the log file cannot be opened
+    char log_file[512];
+    snprintf(log_file, sizeof(log_file), "%s" PATH_SEPARATOR "solver-actions.log", output_path);
+    if (solving_mode) {
+        FILE *logFile = fopen(log_file, "w");
+        if (logFile == NULL) {
+            return false; // Exit if the log file cannot be opened
+        }
+        fclose(logFile); // Close immediately after clearing
     }
-    fclose(logFile); // Close immediately after clearing
 
     initCandidates(sudoku);
     bool progress;
@@ -1777,7 +1807,7 @@ bool solve_human(Sudoku *sudoku, SolverStats *stats, bool solving_mode, char *ou
                 return false;
             }
             progress = true;
-        }  else if (applyXWing(sudoku, stats)) {
+        }  else if (applyXWing(sudoku, stats, solving_mode, log_file)) {
             if (!validateSudoku(sudoku)) {
                 // printf("Error: Invalid state after applying X-Wing.\n");
                 return false;
@@ -1813,54 +1843,3 @@ void print_stats(SolverStats *stats) {
     printf("pointing triple: %d\n", stats->pointing_triple);
     printf("X wing: %d\n", stats->x_wing);
 }
-
-
-// ---------------------------------------------------------------------------------------------------- //
-// --- MAIN FUNCTION --- //
-
-
-/**
- * Function: main
- * --------------
- * Entry point for the human solver program. Reads a Sudoku puzzle from a file,
- * attempts to solve it using human-like strategies, and outputs the solution
- * along with statistics of the solving process.
- *
- * Parameters:
- * - argc: The number of command-line arguments.
- * - argv: An array of command-line arguments. The second argument should be the file path
- *         of the input Sudoku puzzle.
- *
- * Returns:
- * - 0 on successful execution, or an error code for invalid inputs or unsolvable puzzles.
- */
-// int main(int argc, char *argv[]) {
-//     if (argc != 2) {
-//         printf("Usage: %s <input_file>\n", argv[0]);
-//         return 1;
-//     }
-
-//     Sudoku sudoku;
-//     SolverStats stats = {0};
-//     bool solving_mode, char *log_file = false;
-//     parse_file(&sudoku, argv[1]);
-//     printf("Initial Sudoku:\n");
-//     print_table(&sudoku);
-
-//     if (solve_human(&sudoku, &stats, solving_mode)) {
-//         if (validateSudoku(&sudoku)) {
-//             printf("Solved Sudoku:\n");
-//             print_table(&sudoku);
-//             print_stats(&stats);
-//         } else {
-//             printf("Error: Invalid Sudoku state detected after solving.\n");
-//         }
-//     } else {
-//         printf("Cannot solve Sudoku with current strategies.\n");
-//         print_table(&sudoku);
-//         print_stats(&stats);
-//     }
-//     write_to_file(&sudoku, "sudoku_solution.txt");
-
-//     return 0;
-// }

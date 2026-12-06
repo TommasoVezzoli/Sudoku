@@ -5,32 +5,31 @@ import  streamlit as st
 import  subprocess
 
 
-def call_exe(file_name: str, input: list, timeout: int=60, retries=5) -> bool:
+def call_exe(file_name: str, input: list, timeout: int=30) -> bool:
     """
     Call an executable receiving arguments or input files.
+    A native build runs directly; a Windows build on another system runs through wine64.
 
-    :param file_name: name of the executable
+    :param file_name: path of the executable
     :param input: arguments
-    :param timeout: time limit
-    :param retries: number of retries
-    :return:
+    :param timeout: time limit in seconds
+    :return: whether the executable ran and exited successfully
     """
 
-    system = platform.system().lower()
-    file_name = file_name.rsplit('.', 1)[0] if '.exe' in file_name else file_name
-    command = ["wine64", file_name] if system != "windows" else [file_name]
+    command = [file_name]
+    if platform.system().lower() != "windows":
+        with open(file_name, "rb") as f:
+            is_windows_build = f.read(2) == b"MZ"
+        if is_windows_build:
+            command = ["wine64", file_name]
     command.extend(input)
 
-    for attempt in range(retries):
-        try:
-            run_process = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-            return run_process.returncode == 0
-        except subprocess.TimeoutExpired:
-            if attempt == retries - 1:
-                return False
-            continue
-        except Exception:
-            return False
+    # The executables are deterministic, so a run that times out is not retried
+    try:
+        run_process = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        return run_process.returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
 
 
 def check_valid_sudoku(sudoku: np.ndarray) -> bool:
@@ -89,7 +88,9 @@ def clear_sudoku() -> None:
     set_session_value(key="sudoku_frz", value=np.zeros((9, 9), dtype=bool))
     set_session_value(key="freeze_config", value=False)
     set_session_value(key="solutions", value=[])
+    set_session_value(key="sol_idx", value=0)
     set_session_value(key="hints", value=[])
+    set_session_value(key="hints_idx", value=0)
 
 
 def empty_folder(path: str) -> None:
@@ -338,32 +339,26 @@ def load_solutions(path: str) -> list:
 
 def load_sudoku_board(file_path) -> np.ndarray:
     """
-    Load the sudoku puzzle from a text file, check the correctness, and parse it.
+    Load the sudoku puzzle from a text file, check the format, and parse it.
+    The file must hold 9 non-empty lines of 9 space-separated digits (0 for an empty cell).
 
     :param file_path: path to the text file
-    :return: None
+    :return: the puzzle, or None if the file is malformed
     """
 
-    correct = True
     sudoku = np.zeros((9, 9), dtype=int)
 
     with open(file_path, "r") as f:
-        n_rows = 0
-        for line in f:
-            line = line.strip().split()
-            if n_rows == 9 or len(line) != 9:
-                correct = False
-                break
-            for num in line:
-                if not num.isdigit() or not 0 <= int(num) <= 9:
-                    correct = False
-                    break
-            sudoku[n_rows] = list(map(int, line))
-            n_rows += 1
-        if n_rows != 9:
-            correct = False
+        rows = [line.split() for line in f if line.strip()]
 
-    return sudoku if correct else None
+    if len(rows) != 9:
+        return None
+    for i, row in enumerate(rows):
+        if len(row) != 9 or not all(num.isdigit() and len(num) == 1 for num in row):
+            return None
+        sudoku[i] = list(map(int, row))
+
+    return sudoku
 
 
 def save_sudoku_puzzle(sudoku: np.ndarray, file_path: str) -> None:

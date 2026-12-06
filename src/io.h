@@ -7,8 +7,8 @@ typedef struct {
     int table[N][N];
 } Sudoku;
 
-void parse_file();
-void print_table();
-void write_to_file();
+void parse_file(Sudoku *sudoku, const char *filename);
+void print_table(Sudoku *sudoku);
+void write_to_file(Sudoku *sudoku, const char *filename);
 
 #endif

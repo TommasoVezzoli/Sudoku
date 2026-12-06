@@ -21,14 +21,18 @@
 /**
  * Function: solve_sudoku
  * ----------------------
- * Solve the Sudoku puzzle using the backtracking algorithm.
+ * Solve the Sudoku puzzle by backtracking, always branching on the empty cell
+ * with the fewest candidates. A cell with no candidates ends the branch at once,
+ * so grids without a solution are rejected quickly instead of being searched
+ * exhaustively. Every solution found is written to its own file.
  * 
  * Parameters:
  * - sudoku: Pointer to the Sudoku structure.
  * - n_solutions: Pointer to the number of solutions.
+ * - output_path: Folder where the solutions are written.
  * 
  * Returns:
- * - true if the puzzle is solved,
+ * - true once N_SOL solutions have been found,
  *   false otherwise.
  */
 bool solve_sudoku(
@@ -36,28 +40,23 @@ bool solve_sudoku(
     int *n_solutions,
     char *output_path
 ) {
-    int row, col;
+    int row, col, mask;
 
     // Update the number of solutions and save the current one if found
-    if (!find_empty(sudoku, &row, &col)) {
+    if (!find_most_constrained(sudoku, &row, &col, &mask)) {
         (*n_solutions)++;
-        char filename[256];
+        char filename[512];
 
         snprintf(filename, sizeof(filename), "%s" PATH_SEPARATOR "solution%d.txt", output_path, *n_solutions);
         write_to_file(sudoku, filename);
-        
-        if (*n_solutions == N_SOL) {
-            return true;
-        }
-        return false;
+
+        return *n_solutions == N_SOL;
     }
     for (int guess = 1; guess <= 9; guess++) {
-        if (is_valid(sudoku, guess, row, col)) {
+        if (mask & (1 << guess)) {
             sudoku->table[row][col] = guess;
             if (solve_sudoku(sudoku, n_solutions, output_path)) {
-                if (*n_solutions == N_SOL) {
-                    return true;
-                }
+                return true;
             }
             // Backtrack if the guess was incorrect
             sudoku->table[row][col] = 0;
@@ -77,10 +76,9 @@ bool solve_sudoku(
  * Main function to run the Sudoku solver.
  * 
  * - Read the Sudoku from a file.
- * - Print the initial grid.
+ * - Log the human-style solving steps (used as hints by the GUI).
  * - Validate it.
- * - Attempts to solve it.
- * - Print the number of solutions found (it can be at most N_SOL).
+ * - Attempt to solve it, writing at most N_SOL solutions.
  */
 int main(
     int argc,
@@ -107,7 +105,6 @@ int main(
                 if (!is_valid(&sudoku, num, row, col)) {
                     sudoku.table[row][col] = num;
                     printf("Invalid Sudoku\n");
-                    // write_to_file(&sudoku, "sudoku_solution.txt");
                     return 0;
                 }
                 sudoku.table[row][col] = num;
@@ -117,6 +114,5 @@ int main(
 
     int n_solutions = 0;
     solve_sudoku(&sudoku, &n_solutions, argv[2]);
-    // printf("Found %d solutions out of %d\n", n_solutions, N_SOL);
     return 0;
 }

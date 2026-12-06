@@ -16,4 +16,17 @@ bool is_valid(
     int col
 );
 
+int candidate_mask(
+    Sudoku *sudoku,
+    int row,
+    int col
+);
+
+bool find_most_constrained(
+    Sudoku *sudoku,
+    int *row,
+    int *col,
+    int *mask
+);
+
 #endif

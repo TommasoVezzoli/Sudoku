@@ -48,7 +48,7 @@ def handle_file_upload(column) -> None:
                 """
             ):
                 try:
-                    file_path = os.path.join(os.getcwd(), "src\\Tmp\\sudoku-tmp.txt")
+                    file_path = os.path.join(os.getcwd(), "src", "Tmp", "sudoku-tmp.txt")
                     with open(file_path, "wb") as f:
                         f.write(file.getbuffer())
 
@@ -104,7 +104,9 @@ def solve_sudoku(column) -> None:
 
     clear_folder(path=solutions_path)
     set_session_value(key="solutions", value=[])
+    set_session_value(key="sol_idx", value=0)
     set_session_value(key="hints", value=[])
+    set_session_value(key="hints_idx", value=0)
 
     if is_full(st.session_state.sudoku):
         return None
@@ -115,7 +117,7 @@ def solve_sudoku(column) -> None:
                 file_path=os.path.join(tmp_path, "sudoku-tmp.txt")
             )
             execution = call_exe(
-                file_name=os.path.join(cwd, "run_solver.exe.exe"),
+                file_name=os.path.join(cwd, "run_solver.exe"),
                 input=[str(os.path.join(tmp_path, "sudoku-tmp.txt")), str(solutions_path), str(tmp_path)],
             )
 
@@ -133,10 +135,11 @@ def solve_sudoku(column) -> None:
                 if solutions:
                     set_session_value(key="solutions", value=solutions)
                     set_session_value(key="hints", value=hints)
-                    set_session_value(key="sol_idx", value=0)
                     st.success("Solution(s) loaded.")
                 else:
-                    st.error("Could not solve the sudoku.")
+                    st.error("This sudoku has no solution.")
+            else:
+                st.error("The solver did not finish.")
 
 
 def generate_sudoku(column) -> None:
@@ -168,13 +171,17 @@ def generate_sudoku(column) -> None:
                 execution = call_exe(
                     file_name=os.path.join(cwd, "run_generator.exe"),
                     input=[str(st.session_state.sudoku_level), str(seeds_path), str(tmp_path)],
-                    timeout=15
+                    timeout=30
                 )
 
-            if execution:
-                sudoku_gen = load_sudoku_board(file_path=os.path.join("src", "Tmp", "sudoku-gen.txt"))
+            sudoku_gen = (
+                load_sudoku_board(file_path=os.path.join(tmp_path, "sudoku-gen.txt")) if execution else None
+            )
+            if sudoku_gen is not None:
                 set_session_value(key="sudoku_gen", value=sudoku_gen)
                 st.success("Sudoku generated.")
+            else:
+                st.error("The generator did not finish.")
 
 
 ### ---------------------------------------------------------------------------------------------------- ###
@@ -186,7 +193,7 @@ st.markdown("<h1 style='text-align: center; font-weight: bold;'>Sudoku Solver & 
 st.markdown(
     """
     This web page hosts a **Sudoku Solver** in the first part and a **Sudoku Generator** in the second.  
-    You can find the source code at this github [repo](https://github.com/ggiuliopirotta/Sudoku).
+    You can find the source code at this github [repo](https://github.com/TommasoVezzoli/Sudoku).
     
     P.S. Switch to light screen mode from the app setting for better visibility.
     """
@@ -202,9 +209,9 @@ st.write("---")
 st.markdown(
     """
     ### Solver
-    This tool is able to solve any sudoku puzzle, whether it holds a single solution or multiple ones: in such case just the five that are most similar to each other are loaded. \\
+    This tool is able to solve any valid sudoku puzzle, whether it holds a single solution or multiple ones: in the latter case, up to five solutions are loaded. \\
     Here is an example of what a user can do:
-    1. Upload a puzzle from a file formatted like [this](https://github.com/ggiuliopirotta/Sudoku/blob/main/sample-file.txt)
+    1. Upload a puzzle from a file formatted like [this](https://github.com/TommasoVezzoli/Sudoku/blob/main/sample.txt)
     2. Freeze the non-empty cells of the grid to avoid messing up the current configuration
     3. Attempt to solve the puzzle
     4. Ask the computer to provide a solution to the puzzle
@@ -389,7 +396,7 @@ st.markdown(
     
     This tool can generate sudoku of four different levels.  
     To use it, just insert the desired difficulty (from 1: easy, to 4: hard) and click the **Generate** button. \\
-    Differently from most of the online generators, this one does not have pre-loaded puzzles, thus yielding a much more varied output.
+    Levels 1 and 2 are generated from scratch; levels 3 and 4 start from a small set of hard seed puzzles, randomly relabelled, rotated and reflected. Every puzzle has a unique solution and is checked to need exactly the chosen level of techniques.
     """
 )
 

@@ -34,9 +34,14 @@ void parse_file(Sudoku *sudoku, const char *filename) {
     char *buffer = file_str;
     int i = 0, j = 0;
     while(*buffer) {
-        while(isspace(*buffer)) buffer++;
+        while(isspace((unsigned char)*buffer)) buffer++;
+        if(*buffer == '\0') break;
         char *end;
         int num = strtol(buffer, &end, 10);
+        if(end == buffer) {
+            printf("Invalid character in file: '%c'\n", *buffer);
+            exit(1);
+        }
         if(num < 0 || num > 9) {
             printf("Invalid number in file: %d\n", num);
             exit(1);

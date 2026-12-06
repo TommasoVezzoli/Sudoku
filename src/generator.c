@@ -8,9 +8,13 @@
 #include <string.h>
 #include <time.h>
 
-#define N_STARTING_PIVOTS 11
-#define N_SOL 5
-#define TIMEOUT_SECONDS 1
+#define MAX_ATTEMPTS 1000
+
+#ifdef _WIN32
+    #define PATH_SEPARATOR "\\"
+#else
+    #define PATH_SEPARATOR "/"
+#endif
 
 
 /******************************************************************************
@@ -235,71 +239,57 @@ void random_transformations(Sudoku *sudoku) {
 /**
  * Function: count_solutions_recursive
  * -----------------------------------
- * Helper function that recursively counts the number of solutions for a given Sudoku puzzle using backtracking.
- * Tracks the number of trials (search steps) and ensures computation stays within a given timeout.
-
+ * Helper function that recursively counts the solutions of a Sudoku puzzle by
+ * backtracking on the most constrained empty cell, stopping as soon as `limit`
+ * solutions have been found. The grid is restored before returning.
+ *
  * Parameters:
  * - sudoku: Pointer to the Sudoku grid.
- * - n_solutions: Pointer to a variable that tracks the number of solutions found.
- * - trials: Pointer to a variable that tracks the number of search steps.
- * - start_time: The clock time when the function was called in dynamic_dig, used for timeout checks.
-
+ * - limit: Maximum number of solutions to look for.
+ *
  * Returns:
- * - The total number of solutions found.
+ * - The number of solutions found (at most `limit`).
  */
-int count_solutions_recursive(
+static int count_solutions_recursive(
     Sudoku *sudoku,
-    int *n_solutions,
-    int *trials,
-    time_t start_time
+    int limit
 ) {
-    int row, col;
-
-    time_t current_time = time(NULL);
-    double elapsed_time = ((double)(current_time - start_time)) / CLOCKS_PER_SEC;
-    if(elapsed_time > TIMEOUT_SECONDS) {
-        // printf("\nTimeout exceeded during grid generation!\n");
-        return false;
+    int row, col, mask;
+    if(!find_most_constrained(sudoku, &row, &col, &mask)) {
+        return 1;
     }
 
-    if(!find_empty(sudoku, &row, &col)) {
-        (*n_solutions)++;
-        return *n_solutions;
-    }
-    for(int guess = 1; guess <= 9; guess++) {
-        (*trials)++;
-        if(is_valid(sudoku, guess, row, col)) {
+    int found = 0;
+    for(int guess = 1; guess <= 9 && found < limit; guess++) {
+        if(mask & (1 << guess)) {
             sudoku->table[row][col] = guess;
-            if(count_solutions_recursive(sudoku, n_solutions, trials, start_time) == N_SOL) {
-                return N_SOL;
-            }
-            sudoku->table[row][col] = 0;
+            found += count_solutions_recursive(sudoku, limit - found);
         }
     }
-    return *n_solutions;
+    sudoku->table[row][col] = 0;
+    return found;
 }
 
 
 /**
  * Function: count_solutions
  * -------------------------
- * Counts the number of solutions for a given Sudoku puzzle using the recursive helper function `count_solutions_recursive`.
- * Includes timeout management to prevent excessive computation.
-
+ * Count the solutions of a Sudoku puzzle, up to a limit, without modifying it.
+ * A limit of 2 is enough to decide whether the solution is unique.
+ *
  * Parameters:
  * - sudoku: Pointer to the Sudoku grid.
- * - start_time: The clock time when the function was called in dynamic_dig, used for timeout checks.
-
+ * - limit: Maximum number of solutions to look for.
+ *
  * Returns:
- * - The total number of solutions for the Sudoku grid. If the timeout is exceeded, the count may be incomplete.
+ * - The number of solutions found (at most `limit`).
  */
 int count_solutions(
     Sudoku *sudoku,
-    time_t start_time
+    int limit
 ) {
-    int n_solutions = 0;
-    int trials = 0;
-    return count_solutions_recursive(sudoku, &n_solutions, &trials, start_time);
+    Sudoku copy = *sudoku;
+    return count_solutions_recursive(&copy, limit);
 }
 
 
@@ -308,53 +298,39 @@ int count_solutions(
 
 
 /**
- * Function: solve_sudoku
- * ----------------------
- * Attempts to solve the given Sudoku puzzle using a backtracking algorithm. 
- * Tracks the number of solutions found and ensures computation stays within a timeout limit.
-
+ * Function: fill_grid
+ * -------------------
+ * Fill the empty cells of a grid with a random valid completion, trying the
+ * candidates of the most constrained cell in a random order.
+ *
  * Parameters:
- * - sudoku: Pointer to the Sudoku grid to be solved.
- * - n_solutions: Pointer to a variable that tracks the number of solutions found.
- * - start_time: The clock time when the function generate_valid_grid was called, used for timeout checks.
-
+ * - sudoku: Pointer to the Sudoku structure to be filled.
+ *
  * Returns:
- * - true if the grid has at least one solution (indicating a valid puzzle), false otherwise.
+ * - true if the grid was completed, false if it has no completion.
  */
-bool solve_sudoku(
-    Sudoku *sudoku,
-    int *n_solutions,
-    time_t start_time
-) {
-    int row, col;
-
-    time_t current_time = time(NULL);
-    double elapsed_time = ((double)(current_time - start_time)) / CLOCKS_PER_SEC;
-    if(elapsed_time > TIMEOUT_SECONDS) {
-        // printf("\nTimeout exceeded during grid generation!\n");
-        return false;
+static bool fill_grid(Sudoku *sudoku) {
+    int row, col, mask;
+    if(!find_most_constrained(sudoku, &row, &col, &mask)) {
+        return true;
     }
 
-    if(!find_empty(sudoku, &row, &col)) {
-        (*n_solutions)++;
-        
-        if(*n_solutions == N_SOL) {
-            return true;
-        }
-        return false;
+    int digits[9];
+    for(int i = 0; i < 9; i++) digits[i] = i + 1;
+    for(int i = 8; i > 0; i--) {
+        int j = rand() % (i + 1);
+        int tmp = digits[i];
+        digits[i] = digits[j];
+        digits[j] = tmp;
     }
-    for(int guess = 1; guess <= 9; guess++) {
-        if(is_valid(sudoku, guess, row, col)) {
-            sudoku->table[row][col] = guess;
-            if(solve_sudoku(sudoku, n_solutions, start_time)) {
-                if(*n_solutions == N_SOL) {
-                    return true;
-                }
-            }
-            sudoku->table[row][col] = 0;
+
+    for(int i = 0; i < 9; i++) {
+        if(mask & (1 << digits[i])) {
+            sudoku->table[row][col] = digits[i];
+            if(fill_grid(sudoku)) return true;
         }
     }
-
+    sudoku->table[row][col] = 0;
     return false;
 }
 
@@ -362,49 +338,14 @@ bool solve_sudoku(
 /**
  * Function: generate_valid_grid
  * -----------------------------
- * Generates a valid Sudoku grid by placing random pivots and ensuring the puzzle has at least one solution.
- * Includes a timing mechanism to prevent excessive computation.
+ * Generate a random, completely filled, valid Sudoku grid.
  *
  * Parameters:
- * - sudoku: Pointer to the Sudoku structure to be modified.
- *
- * Returns:
- * - true if the grid is successfully generated within the allowed time, false otherwise.
+ * - sudoku: Pointer to the Sudoku structure to be overwritten.
  */
-bool generate_valid_grid(Sudoku *sudoku) {
-
-    time_t start_time = time(NULL);
-
-    while (true) {
-        time_t current_time = time(NULL);
-        double elapsed_time = ((double)(current_time - start_time)) / CLOCKS_PER_SEC;
-        if(elapsed_time > TIMEOUT_SECONDS) {
-            // printf("\nTimeout exceeded during grid generation!\n");
-            return false;
-        }
-
-        for(int i = 0; i < N_STARTING_PIVOTS; i++) {
-            int row = rand() % 9;
-            int col = rand() % 9;
-            int guess = rand() % 9 + 1;
-            if(is_valid(sudoku, guess, row, col)) {
-                sudoku->table[row][col] = guess;
-            }
-        }
-
-        // Terminate if the puzzle has a solution and reset the grid otherwise
-        int n_solutions = 0;
-        if(solve_sudoku(sudoku, &n_solutions, start_time)) {
-            return true;
-        }
-        else {
-            for(int i = 0; i < N; i++) {
-                for(int j = 0; j < N; j++) {
-                    sudoku->table[i][j] = 0;
-                }
-            }
-        }
-    }
+void generate_valid_grid(Sudoku *sudoku) {
+    memset(sudoku->table, 0, sizeof(sudoku->table));
+    fill_grid(sudoku);
 }
 
 
@@ -413,38 +354,20 @@ bool generate_valid_grid(Sudoku *sudoku) {
 
 
 /**
- * Function: get_next_cell
- * -----------------------
- * Randomly selects the next cell in the Sudoku grid to attempt removal or modification during the digging phase.
-
- * Parameters:
- * - row: Pointer to an integer holfing the row index of the selected cell.
- * - col: Pointer to an integer holfing the column index of the selected cell.
- */
-void get_next_cell(
-    int *row,
-    int *col
-) {
-    *row = rand() % N;
-    *col = rand() % N;
-}
-
-
-/**
  * Function: sample_cells_bound
  * ----------------------------
  * Generates the bound for the number of filled cells to leave in a Sudoku puzzle, based on the desired difficulty level.
  * Adjusts the range of filled cells to reflect different levels of difficulty.
-
+ *
  * Parameters:
- * - level: Desired difficulty level (1–4).
-
+ * - level: Desired difficulty level (1-4).
+ *
  * Returns:
- * - A random value for the number of cells to be fillec:
- *   Level 1: 33–40 cells.
- *   Level 2: 28–33 cells.
- *   Level 3: 24–28 cells.
- *   Level 4: 19–24 cells.
+ * - A random value for the number of cells to be filled:
+ *   Level 1: 33-39 cells.
+ *   Level 2: 28-32 cells.
+ *   Level 3: 24-27 cells.
+ *   Level 4: 19-23 cells.
  */
 int sample_cells_bound(int level) {
     int bound = rand();
@@ -462,20 +385,46 @@ int sample_cells_bound(int level) {
 
 
 // ---------------------------------------------------------------------------------------------------- //
+// --- LEVEL FROM TECHNIQUES --- //
 
 
+/**
+ * Function: level_from_stats
+ * --------------------------
+ * Map the techniques used by the human solver to a difficulty level:
+ * 1 = singles only, 2 = pairs, 3 = triples, 4 = X-Wing.
+ *
+ * Parameters:
+ * - stats: Techniques counted by the human solver.
+ *
+ * Returns:
+ * - The difficulty level (1-4).
+ */
+static int level_from_stats(SolverStats *stats) {
+    if(stats->x_wing > 0) return 4;
+    if(stats->naked_triple + stats->pointing_triple + stats->hidden_triple > 0) return 3;
+    if(stats->naked_pair + stats->hidden_pair + stats->pointing_pair > 0) return 2;
+    return 1;
+}
+
+
+// ---------------------------------------------------------------------------------------------------- //
 // --- DIGGING --- //
+
+
 /**
  * Function: dynamic_dig
  * ---------------------
- * Implements a flexible cell removal strategy for creating Sudoku puzzles.
- * Cells are removed iteratively while ensuring the puzzle remains uniquely solvable and adheres to the required difficulty level.
- * This method checks if the puzzle requires techniques of a certain level after removing each cell.
-
+ * Remove cells from a full grid, visiting every cell once in a random order.
+ * A removal is kept only if the puzzle still has a unique solution and the
+ * human solver can still solve it without techniques above the requested level.
+ * Digging stops once only `cell_bound` givens are left.
+ *
  * Parameters:
  * - sudoku: Pointer to the Sudoku grid to be modified.
- * - level: Desired difficulty level (1–4).
+ * - level: Desired difficulty level (1-4).
  * - cell_bound: Minimum number of cells that must remain filled in the puzzle.
+ * - output_path: Folder passed to the human solver.
  */
 void dynamic_dig(
     Sudoku *sudoku,
@@ -483,41 +432,37 @@ void dynamic_dig(
     int cell_bound,
     char *output_path
 ) {
-    int total_givens = 81;
-    time_t start_time = time(NULL);
-    bool solving_mode = false;
+    int order[N * N];
+    for(int i = 0; i < N * N; i++) order[i] = i;
+    for(int i = N * N - 1; i > 0; i--) {
+        int j = rand() % (i + 1);
+        int tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+    }
 
-    while (total_givens > cell_bound) {
-        time_t current_time = time(NULL);
-        double elapsed_time = ((double)(current_time - start_time)) / CLOCKS_PER_SEC;
-        if(elapsed_time > TIMEOUT_SECONDS) {
-            // printf("Timeout during digging!\n");
-            break;
-        }
+    int total_givens = 0;
+    for(int i = 0; i < N * N; i++) {
+        if(sudoku->table[i / N][i % N] != 0) total_givens++;
+    }
 
-        int row = rand() % 9;
-        int col = rand() % 9;
+    for(int i = 0; i < N * N && total_givens > cell_bound; i++) {
+        int row = order[i] / N;
+        int col = order[i] % N;
         if(sudoku->table[row][col] == 0) continue;
 
         int backup = sudoku->table[row][col];
         sudoku->table[row][col] = 0;
-        SolverStats temp_stats = {0};
-        Sudoku temp_sudoku;
-        memcpy(&temp_sudoku, sudoku, sizeof(Sudoku));
 
-        if(!solve_human(&temp_sudoku, &temp_stats, solving_mode, output_path) || count_solutions(sudoku, time(NULL)) != 1) {
-            // Restore if unsolvable or not unique
+        SolverStats temp_stats = {0};
+        Sudoku temp_sudoku = *sudoku;
+        bool solvable = solve_human(&temp_sudoku, &temp_stats, false, output_path);
+        if(!solvable || level_from_stats(&temp_stats) > level || count_solutions(sudoku, 2) != 1) {
+            // Restore if unsolvable by the human solver, too hard, or not unique
             sudoku->table[row][col] = backup;
             continue;
         }
         total_givens--;
-
-        // Check if the desired technique level is achieved
-        bool requires_level_3 = temp_stats.naked_triple > 0 || temp_stats.pointing_triple > 0 || temp_stats.hidden_triple > 0;
-        bool requires_level_4 = temp_stats.hidden_triple > 0;
-        if((level == 3 && requires_level_3) || (level == 4 && requires_level_4)) {
-            break;
-        }
     }
 }
 
@@ -555,19 +500,7 @@ int assess_level(
         return -1;
     }
 
-    // Use flags to determine the assessed level
-    bool requires_level_1 = stats->naked_single > 0 || stats->hidden_single > 0;
-    bool requires_level_2 = ((stats->naked_pair + stats->hidden_pair + stats->pointing_pair) > 0);
-    bool requires_level_3 = ((stats->naked_triple + stats->pointing_triple + stats->hidden_triple) > 0);
-    bool requires_level_4 = stats->x_wing > 0;
-    int assessed_level = 1;
-    if(requires_level_4) {
-        assessed_level = 4;
-    } else if(requires_level_3) {
-        assessed_level = 3;
-    } else if(requires_level_2) {
-        assessed_level = 2;
-    }
+    int assessed_level = level_from_stats(stats);
 
     // Check if the assessed level matches the input level
     if(assessed_level != input_level) {
@@ -582,24 +515,23 @@ int assess_level(
 
 
 const char *level_3_seeds[] = {
-    "Level3\\puzzle1.txt",
-    "Level3\\puzzle2.txt",
-    "Level3\\puzzle3.txt",
-    "Level3\\puzzle4.txt",
-    "Level3\\puzzle5.txt",
-    "Level3\\puzzle6.txt",
-    "Level3\\puzzle7.txt",
-    "Level3\\puzzle8.txt",
-    "Level3\\puzzle9.txt",
-    "Level3\\puzzle10.txt"
+    "Level3" PATH_SEPARATOR "puzzle1.txt",
+    "Level3" PATH_SEPARATOR "puzzle2.txt",
+    "Level3" PATH_SEPARATOR "puzzle3.txt",
+    "Level3" PATH_SEPARATOR "puzzle4.txt",
+    "Level3" PATH_SEPARATOR "puzzle5.txt",
+    "Level3" PATH_SEPARATOR "puzzle6.txt",
+    "Level3" PATH_SEPARATOR "puzzle7.txt",
+    "Level3" PATH_SEPARATOR "puzzle8.txt",
+    "Level3" PATH_SEPARATOR "puzzle9.txt",
+    "Level3" PATH_SEPARATOR "puzzle10.txt"
 };
 
 const char *level_4_seeds[] = {
-    "Level4\\puzzle1.txt",
-    "Level4\\puzzle2.txt",
-    "Level4\\puzzle3.txt",
-    "Level4\\puzzle4.txt",
-    "Level4\\puzzle5.txt"
+    "Level4" PATH_SEPARATOR "puzzle1.txt",
+    "Level4" PATH_SEPARATOR "puzzle2.txt",
+    "Level4" PATH_SEPARATOR "puzzle3.txt",
+    "Level4" PATH_SEPARATOR "puzzle4.txt"
 };
 
 
@@ -611,13 +543,13 @@ const char *level_4_seeds[] = {
 
  * Key Steps:
  * 1. Accepts user input for the desired difficulty level.
- * 2. For levels 1–2, generates a valid grid dynamically and removes cells while ensuring uniqueness.
+ * 2. For levels 1-2, generates a random full grid and removes cells while keeping the solution unique.
  * 3. For levels 3–4, selects a random pre-generated seed puzzle, applies random transformations, and ensures it adheres to the desired level.
  *    This is because generating hard puzzles on the fly could be computationally intensive, making the user experience slow.
- * 4. Outputs the generated puzzle and writes it to a file if it matches the input level.
+ * 4. Writes the puzzle to a file once the human solver confirms it needs exactly the input level.
 
  * Returns:
- * - 0 on successful execution, or an error code for invalid inputs.
+ * - 0 on successful execution, 1 for invalid inputs or if no puzzle was found within MAX_ATTEMPTS.
  */
 int main(
     int argc,
@@ -629,7 +561,6 @@ int main(
     }
     srand(time(NULL));
     Sudoku sudoku;
-    SolverStats stats = {0};
     memset(sudoku.table, 0, sizeof(sudoku.table));
 
     // Grab and validate the input level
@@ -639,23 +570,17 @@ int main(
         return 1;
     }
 
-    if(level <= 2) {
-        while (1) {
-            // Step 1: Generate a valid grid
-            // printf("\nGenerating a new valid grid...\n");
-            if(!generate_valid_grid(&sudoku)) {
-                // printf("Failed to generate a valid grid within the time limit. Running again...\n");
-                continue;
-            }
-            // printf("\nGrid generated!\n");
-            random_transformations(&sudoku);
+    bool found = false;
+    for(int attempt = 0; attempt < MAX_ATTEMPTS && !found; attempt++) {
+        if(level <= 2) {
+            // Step 1: Generate a random full grid
+            generate_valid_grid(&sudoku);
 
-            // Step 2: Dig
+            // Step 2: Dig, keeping the puzzle unique and within the requested level
             int cell_bound = sample_cells_bound(level);
-            // printf("\nStarting the digging procedure...\n");
             dynamic_dig(&sudoku, level, cell_bound, argv[3]);
 
-            // Step 3: Check if the puzzle meets the desired criteria
+            // Step 3: Retry if too many givens are left
             int total_givens = 0;
             for(int i = 0; i < N; i++) {
                 for(int j = 0; j < N; j++) {
@@ -667,53 +592,31 @@ int main(
             if(total_givens > cell_bound) {
                 continue;
             }
-
-            SolverStats stats = {0};
-            int assessed_level = assess_level(&sudoku, &stats, level, argv[3]);
-            if(assessed_level == level) {
-                // printf("Generated puzzle matches desired level %d.\nStats:\n", level);
-                // print_stats(&stats);
-                break;
-            } else if(assessed_level == -1) {
-                // printf("Unsolvable puzzle, re-generating...\n");
-                continue;
-            } else {
-                // printf("Level mismatch, re-generating...\n");
-                continue;
-            }
-        }
-    } else {
-        while (1) {
-
+        } else {
             // Step 1: Select a random seed puzzle for levels 3 and 4
             const char** seed_files = (level == 3) ? level_3_seeds : level_4_seeds;
             int seed_count = (level == 3) ? sizeof(level_3_seeds) / sizeof(level_3_seeds[0]) : sizeof(level_4_seeds) / sizeof(level_4_seeds[0]);
             int random_index = rand() % seed_count;
-            char file_path[256];
-            sprintf(file_path, "%s\\%s", argv[2], seed_files[random_index]);
+            char file_path[512];
+            snprintf(file_path, sizeof(file_path), "%s" PATH_SEPARATOR "%s", argv[2], seed_files[random_index]);
             parse_file(&sudoku, file_path);
 
             // Step 2: Apply random transformations
             random_transformations(&sudoku);
-            SolverStats stats = {0};
-            int assessed_level = assess_level(&sudoku, &stats, level, argv[3]);
-            if(assessed_level == level) {
-                // printf("Generated puzzle matches desired level %d.\nStats:\n", level);
-                // print_stats(&stats);
-                break;
-            }else if(assessed_level == -1) {
-                // printf("Unsolvable puzzle, re-generating...\n");
-                // print_stats(&stats);
-                break;
-            } else {
-                // printf("Level mismatch, re-generating...\n");
-                continue;
-            }
         }
+
+        // Keep the puzzle only if the human solver needs exactly the requested level
+        SolverStats stats = {0};
+        found = assess_level(&sudoku, &stats, level, argv[3]) == level;
     }
 
-    char output_file[256];
-    sprintf(output_file, "%s\\sudoku-gen.txt", argv[3]);
+    if(!found) {
+        printf("Could not generate a puzzle of level %d.\n", level);
+        return 1;
+    }
+
+    char output_file[512];
+    snprintf(output_file, sizeof(output_file), "%s" PATH_SEPARATOR "sudoku-gen.txt", argv[3]);
     write_to_file(&sudoku, output_file);
     return 0;
 }
